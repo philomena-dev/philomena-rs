@@ -106,7 +106,7 @@ impl crate::Client {
     /// Search for images that match a set of tags.
     pub async fn image_search<T: Into<String>>(&self, q: T, page: u64) -> Result<Vec<Image>> {
         let mut req = self
-            .request(reqwest::Method::GET, &format!("api/v1/json/search/images"))
+            .request(reqwest::Method::GET, "api/v1/json/search/images")
             .query(&[("q", q.into())]);
 
         if page != 0 {
@@ -140,7 +140,7 @@ impl crate::Client {
             .send()
             .await?;
 
-        match (&resp).error_for_status_ref() {
+        match resp.error_for_status_ref() {
             Ok(_) => {
                 let bytes = resp.bytes().await?;
                 log::debug!("body: {}", std::str::from_utf8(&bytes)?);

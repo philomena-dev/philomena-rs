@@ -1,4 +1,4 @@
-use furbooru::{Client, Image, ImageMeta, Result};
+use furbooru::{Client, ImageMeta, Result};
 
 #[tokio::main]
 async fn main() -> Result<()> {

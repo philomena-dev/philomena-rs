@@ -45,7 +45,7 @@ impl crate::Client {
 
     pub async fn tag_search<T: Into<String>>(&self, q: T, page: u64) -> Result<Vec<Tag>> {
         let mut req = self
-            .request(reqwest::Method::GET, &format!("api/v1/json/search/tags"))
+            .request(reqwest::Method::GET, "api/v1/json/search/tags")
             .query(&[("q", q.into())]);
 
         if page != 0 {

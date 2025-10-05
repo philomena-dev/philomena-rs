@@ -39,11 +39,7 @@ impl crate::Client {
     }
 
     /// Search for posts.
-    pub async fn post_search<T: Into<String>>(
-        &self,
-        query: T,
-        page: u64,
-    ) -> Result<Vec<Post>> {
+    pub async fn post_search<T: Into<String>>(&self, query: T, page: u64) -> Result<Vec<Post>> {
         let mut req = self
             .request(reqwest::Method::GET, "api/v1/json/search/posts")
             .query(&[("q", query.into())]);

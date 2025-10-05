@@ -5,8 +5,8 @@ use http::{version::Version, Request};
 use serde::{Deserialize, Serialize};
 use tokio_tungstenite::{connect_async, tungstenite::protocol};
 
-const JOIN_EVENT: &'static str = r#"[0, 0, "firehose", "phx_join", {}]"#;
-const HEARTBEAT_EVENT: &'static str = r#"[0, 0, "phoenix", "heartbeat", {}]"#;
+const JOIN_EVENT: &str = r#"[0, 0, "firehose", "phx_join", {}]"#;
+const HEARTBEAT_EVENT: &str = r#"[0, 0, "phoenix", "heartbeat", {}]"#;
 
 /// This trait contains a series of hooks that will be called in response to various
 /// firehose events.

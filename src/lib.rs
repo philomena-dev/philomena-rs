@@ -72,10 +72,10 @@ impl Client {
     /// Create a new client targeting Furbooru.
     pub fn new<T: Into<String>>(user_agent: T, token: T) -> reqwest::Result<Self> {
         let cli = reqwest::Client::builder()
-            .user_agent(&format!("{} {}", user_agent.into(), APP_USER_AGENT))
+            .user_agent(format!("{} {}", user_agent.into(), APP_USER_AGENT))
             .build()?;
         let cli = Client {
-            cli: cli.into(),
+            cli,
             token: token.into(),
             api_base: "https://furbooru.org/".into(),
         };
@@ -85,10 +85,10 @@ impl Client {
     /// Create a new client targeting Derpibooru.
     pub fn derpi<T: Into<String>>(user_agent: T, token: T) -> reqwest::Result<Self> {
         let cli = reqwest::Client::builder()
-            .user_agent(&format!("{} {}", user_agent.into(), APP_USER_AGENT))
+            .user_agent(format!("{} {}", user_agent.into(), APP_USER_AGENT))
             .build()?;
         let cli = Client {
-            cli: cli.into(),
+            cli,
             token: token.into(),
             api_base: "https://derpibooru.org/".into(),
         };
@@ -102,10 +102,10 @@ impl Client {
         api_base: T,
     ) -> reqwest::Result<Self> {
         let cli = reqwest::Client::builder()
-            .user_agent(&format!("{} {}", user_agent.into(), APP_USER_AGENT))
+            .user_agent(format!("{} {}", user_agent.into(), APP_USER_AGENT))
             .build()?;
         let cli = Client {
-            cli: cli.into(),
+            cli,
             token: token.into(),
             api_base: api_base.into(),
         };
