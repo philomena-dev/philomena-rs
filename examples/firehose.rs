@@ -56,7 +56,12 @@ impl furbooru::FirehoseAdaptor for Adaptor {
 
     async fn post_created(&self, frm: Forum, top: Topic, pst: Post) -> Result<()> {
         // https://furbooru.org/forums/art/topics/nsfw-artists-group-chat?post_id=433#post_433
-        println!("new forum post: https://furbooru.org/forums/{forum}/topics/{topic}?post_id={post}#post_{post}", forum=frm.short_name, topic=top.slug, post=pst.id);
+        println!(
+            "new forum post: https://furbooru.org/forums/{forum}/topics/{topic}?post_id={post}#post_{post}",
+            forum = frm.short_name,
+            topic = top.slug,
+            post = pst.id
+        );
         Ok(())
     }
 }

@@ -62,7 +62,7 @@ impl crate::Client {
 
 #[cfg(test)]
 mod tests {
-    use httptest::{matchers::*, responders::*, Expectation, Server};
+    use httptest::{Expectation, Server, matchers::*, responders::*};
 
     #[tokio::test]
     async fn profile() {

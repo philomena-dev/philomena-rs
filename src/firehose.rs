@@ -1,7 +1,7 @@
 use crate::*;
 use async_trait::async_trait;
 use futures_util::{SinkExt, StreamExt};
-use http::{version::Version, Request};
+use http::{Request, version::Version};
 use serde::{Deserialize, Serialize};
 use tokio_tungstenite::{connect_async, tungstenite::protocol};
 

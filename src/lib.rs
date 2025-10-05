@@ -8,20 +8,19 @@ Usage is simple:
 
 ```
 // don't put this in your code
-std::env::set_var("API_USERNAME", "Alicia");
-std::env::set_var("API_TOKEN", "42069");
+unsafe {
+    std::env::set_var("API_USERNAME", "Alicia");
+    std::env::set_var("API_TOKEN", "42069");
+}
 
 let user_agent = format!(
-  "{}/{} ({}, +{})",
-  env!("CARGO_PKG_NAME"),
-  env!("CARGO_PKG_VERSION"),
-  std::env::var("API_USERNAME").unwrap(),
-  env!("CARGO_PKG_REPOSITORY"),
+    "philomena-rs bot/0.5.0 (by {})",
+    std::env::var("API_USERNAME").expect("API_USERNAME must be set")
 );
 
 let cli = furbooru::Client::new(
   user_agent,
-  std::env::var("API_TOKEN").unwrap(),
+  std::env::var("API_TOKEN").expect("API_TOKEN must be set"),
 ).unwrap();
 ```
 
@@ -120,7 +119,7 @@ impl Client {
 
 #[cfg(test)]
 mod tests {
-    use httptest::{matchers::*, responders::*, Expectation, Server};
+    use httptest::{Expectation, Server, matchers::*, responders::*};
     #[tokio::test]
     async fn basic() {
         let _ = pretty_env_logger::try_init();
