@@ -17,7 +17,7 @@ pub struct Tag {
     pub aliases: Option<Vec<String>>,
     pub category: String,
     pub description: Option<String>,
-    pub dnp_entries: Vec<::serde_json::Value>, // TODO(Xe): update this when furbooru has a DNP entry
+    pub dnp_entries: Vec<::serde_json::Value>, // TODO(Xe): update this when there is a DNP entry
     pub id: i64,
     pub images: i64,
     pub implied_by_tags: Option<Vec<String>>,

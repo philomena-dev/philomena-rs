@@ -1,11 +1,11 @@
-use furbooru::{Client, ImageMeta, Result};
+use philomena::{Client, ImageMeta, Result};
 
 #[tokio::main]
 async fn main() -> Result<()> {
     pretty_env_logger::init();
     let cli = Client::with_baseurl(
         "Testificate",
-        &std::env::var("BOORU_API_KEY")?,
+        &std::env::var("API_TOKEN")?,
         "http://127.0.0.1:8080/",
     )?;
 

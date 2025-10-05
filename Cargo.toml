@@ -1,12 +1,12 @@
 [package]
-name = "furbooru"
+name = "philomena"
 version = "0.5.0"
 authors = ["Christine Dodrill <me@christine.website>", "Nighty <luna@nighty.cloud>"]
 edition = "2024"
 license-file = "LICENSE"
-description = "An async Furbooru/Derpibooru client for Rust"
-homepage = "https://github.com/Xe/furbooru"
-repository = "https://github.com/Xe/furbooru"
+description = "An async Philomena client for Rust"
+homepage = "https://github.com/Meow/philomena-rs"
+repository = "https://github.com/Meow/philomena-rs"
 readme = "README.md"
 
 # See more keys and their definitions at https://doc.rust-lang.org/cargo/reference/manifest.html

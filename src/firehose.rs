@@ -117,11 +117,11 @@ impl Client {
     ///
     /// ```rust
     /// use async_trait::async_trait;
-    /// use furbooru::*;
+    /// use philomena::*;
     /// struct Adaptor;
     ///
     /// #[async_trait]
-    /// impl furbooru::FirehoseAdaptor for Adaptor {
+    /// impl philomena::FirehoseAdaptor for Adaptor {
     ///   async fn image_created(&self, img: Image) -> Result<()> {
     ///     println!("new image: {} {} {}", img.id, img.name, img.view_url);
     ///     Ok(())

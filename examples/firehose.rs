@@ -1,10 +1,14 @@
 use async_trait::async_trait;
-use furbooru::{Client, Comment, Forum, Image, Post, Result, Topic};
+use philomena::{Client, Comment, Forum, Image, Post, Result, Topic};
 
 #[tokio::main]
 async fn main() -> Result<()> {
     pretty_env_logger::init();
-    let cli = Client::new("firehose-example", &std::env::var("FURBOORU_API_KEY")?)?;
+    let cli = Client::new(
+        "https://furbooru.org",
+        "firehose-example",
+        &std::env::var("API_TOKEN")?,
+    )?;
     log::info!("subscribed and waiting");
     cli.firehose(Adaptor {}).await?;
 
@@ -14,7 +18,7 @@ async fn main() -> Result<()> {
 struct Adaptor;
 
 #[async_trait]
-impl furbooru::FirehoseAdaptor for Adaptor {
+impl philomena::FirehoseAdaptor for Adaptor {
     async fn image_created(&self, img: Image) -> Result<()> {
         println!(
             "new image: https://furbooru.org/{} {} {}",

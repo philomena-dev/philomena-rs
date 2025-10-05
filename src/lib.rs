@@ -1,8 +1,8 @@
 /*!
-A [Furbooru](https://furbooru.org) and [Derpibooru](https://derpibooru.org) client
-written in Rust. The APIs for these two sites are near identical, so this crate
-can work with both; however it is optimized for Furbooru. Any time Furbooru diverges
-from Derpibooru, this crate will follow the Furbooru changes first.
+A client for [Philomena](https://github.com/philomena-dev/philomena) (the software that powers boorus such as [Furbooru](https://furbooru.org) and [Derpibooru](https://derpibooru.org))
+written in Rust. The APIs for Philomena instances is near identical, so this crate
+can work with most of them; however it is optimized for mainline Philomena. Any time new Philomena versions
+change the API, this crate will follow these changes.
 
 Usage is simple:
 
@@ -18,9 +18,10 @@ let user_agent = format!(
     std::env::var("API_USERNAME").expect("API_USERNAME must be set")
 );
 
-let cli = furbooru::Client::new(
-  user_agent,
-  std::env::var("API_TOKEN").expect("API_TOKEN must be set"),
+let cli = philomena::Client::new(
+    String::from("https://furbooru.org"),
+    user_agent,
+    std::env::var("API_TOKEN").expect("API_TOKEN must be set"),
 ).unwrap();
 ```
 
@@ -64,32 +65,19 @@ static APP_USER_AGENT: &str = concat!(
     env!("CARGO_PKG_NAME"),
     "/",
     env!("CARGO_PKG_VERSION"),
-    " +https://github.com/Xe/furbooru",
+    " +https://github.com/Meow/philomena-rs",
 );
 
 impl Client {
-    /// Create a new client targeting Furbooru.
-    pub fn new<T: Into<String>>(user_agent: T, token: T) -> reqwest::Result<Self> {
+    /// Create a new client targeting an arbitrary Philomena instance.
+    pub fn new<T: Into<String>>(api_base: T, user_agent: T, token: T) -> reqwest::Result<Self> {
         let cli = reqwest::Client::builder()
             .user_agent(format!("{} {}", user_agent.into(), APP_USER_AGENT))
             .build()?;
         let cli = Client {
             cli,
             token: token.into(),
-            api_base: "https://furbooru.org/".into(),
-        };
-        Ok(cli)
-    }
-
-    /// Create a new client targeting Derpibooru.
-    pub fn derpi<T: Into<String>>(user_agent: T, token: T) -> reqwest::Result<Self> {
-        let cli = reqwest::Client::builder()
-            .user_agent(format!("{} {}", user_agent.into(), APP_USER_AGENT))
-            .build()?;
-        let cli = Client {
-            cli,
-            token: token.into(),
-            api_base: "https://derpibooru.org/".into(),
+            api_base: api_base.into(),
         };
         Ok(cli)
     }
