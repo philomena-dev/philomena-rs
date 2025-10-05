@@ -5,7 +5,7 @@ use philomena::{Client, Comment, Forum, Image, Post, Result, Topic};
 async fn main() -> Result<()> {
     pretty_env_logger::init();
     let cli = Client::new(
-        "https://furbooru.org",
+        "https://furbooru.org/",
         "firehose-example",
         &std::env::var("API_TOKEN")?,
     )?;

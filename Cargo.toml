@@ -1,12 +1,12 @@
 [package]
 name = "philomena"
-version = "0.5.1"
+version = "0.5.2"
 authors = ["Christine Dodrill <me@christine.website>", "Nighty <luna@nighty.cloud>"]
 edition = "2024"
 license-file = "LICENSE"
 description = "An async Philomena client for Rust"
-homepage = "https://github.com/Meow/philomena-rs"
-repository = "https://github.com/Meow/philomena-rs"
+homepage = "https://github.com/philomena-dev/philomena-rs"
+repository = "https://github.com/philomena-dev/philomena-rs"
 readme = "README.md"
 
 # See more keys and their definitions at https://doc.rust-lang.org/cargo/reference/manifest.html

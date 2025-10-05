@@ -19,7 +19,7 @@ let user_agent = format!(
 );
 
 let cli = philomena::Client::new(
-    String::from("https://furbooru.org"),
+    String::from("https://furbooru.org/"),
     user_agent,
     std::env::var("API_TOKEN").expect("API_TOKEN must be set"),
 ).unwrap();
@@ -65,7 +65,7 @@ static APP_USER_AGENT: &str = concat!(
     env!("CARGO_PKG_NAME"),
     "/",
     env!("CARGO_PKG_VERSION"),
-    " +https://github.com/Meow/philomena-rs",
+    " +https://github.com/philomena-dev/philomena-rs",
 );
 
 impl Client {
