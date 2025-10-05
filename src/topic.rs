@@ -63,8 +63,8 @@ mod tests {
             .respond_with(json_encoded(data)),
         );
 
-        let cli =
-            crate::Client::with_baseurl("test", "42069", &format!("{}", server.url("/"))).unwrap();
+        let api_base: &str = &format!("{}", server.url("/"));
+        let cli = crate::Client::new(api_base, "test", "42069").unwrap();
         cli.topic("dis", "ask-the-mods-anything").await.unwrap();
     }
 }

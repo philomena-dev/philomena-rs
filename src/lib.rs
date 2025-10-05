@@ -82,23 +82,6 @@ impl Client {
         Ok(cli)
     }
 
-    /// Create a new client targeting any server you want.
-    pub fn with_baseurl<T: Into<String>>(
-        user_agent: T,
-        token: T,
-        api_base: T,
-    ) -> reqwest::Result<Self> {
-        let cli = reqwest::Client::builder()
-            .user_agent(format!("{} {}", user_agent.into(), APP_USER_AGENT))
-            .build()?;
-        let cli = Client {
-            cli,
-            token: token.into(),
-            api_base: api_base.into(),
-        };
-        Ok(cli)
-    }
-
     fn request(&self, method: reqwest::Method, path: &str) -> reqwest::RequestBuilder {
         let url = reqwest::Url::parse(&format!("{}{}", self.api_base, path)).unwrap();
         self.cli.request(method, url).query(&[("key", &self.token)])
@@ -118,8 +101,8 @@ mod tests {
                 .respond_with(status_code(200)),
         );
 
-        let cli =
-            super::Client::with_baseurl("test", "42069", &format!("{}", server.url("/"))).unwrap();
+        let api_base: &str = &format!("{}", server.url("/"));
+        let cli = super::Client::new(api_base, "test", "42069").unwrap();
         let resp = cli
             .request(reqwest::Method::GET, "foo")
             .send()

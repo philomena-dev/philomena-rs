@@ -91,9 +91,8 @@ mod tests {
             Expectation::matching(request::method_path("GET", "/api/v1/json/posts/1002"))
                 .respond_with(json_encoded(data)),
         );
-
-        let cli =
-            crate::Client::with_baseurl("test", "42069", &format!("{}", server.url("/"))).unwrap();
+        let api_base: &str = &format!("{}", server.url("/"));
+        let cli = crate::Client::new(api_base, "test", "42069").unwrap();
         cli.post(1002).await.unwrap();
     }
 
@@ -108,8 +107,8 @@ mod tests {
                 .respond_with(json_encoded(data)),
         );
 
-        let cli =
-            crate::Client::with_baseurl("test", "42069", &format!("{}", server.url("/"))).unwrap();
+        let api_base: &str = &format!("{}", server.url("/"));
+        let cli = crate::Client::new(api_base, "test", "42069").unwrap();
         cli.post_search("*", 0).await.unwrap();
     }
 
@@ -128,8 +127,8 @@ mod tests {
             .respond_with(json_encoded(data)),
         );
 
-        let cli =
-            crate::Client::with_baseurl("test", "42069", &format!("{}", server.url("/"))).unwrap();
+        let api_base: &str = &format!("{}", server.url("/"));
+        let cli = crate::Client::new(api_base, "test", "42069").unwrap();
         cli.forum_thread("dis", "ask-the-mods-anything", 0)
             .await
             .unwrap();
