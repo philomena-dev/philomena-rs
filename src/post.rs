@@ -38,6 +38,24 @@ impl crate::Client {
         Ok(resp.post)
     }
 
+    /// Search for posts.
+    pub async fn post_search<T: Into<String>>(
+        &self,
+        query: T,
+        page: u64,
+    ) -> Result<Vec<Post>> {
+        let mut req = self
+            .request(reqwest::Method::GET, "api/v1/json/search/posts")
+            .query(&[("q", query.into())]);
+
+        if page != 0 {
+            req = req.query(&[("page", format!("{}", page))])
+        }
+
+        let resp: ResponseList = req.send().await?.error_for_status()?.json().await?;
+        Ok(resp.posts)
+    }
+
     /// Fetches page n of posts in a thread in a forum.
     pub async fn forum_thread<T: Into<String>>(
         &self,
@@ -81,6 +99,22 @@ mod tests {
         let cli =
             crate::Client::with_baseurl("test", "42069", &format!("{}", server.url("/"))).unwrap();
         cli.post(1002).await.unwrap();
+    }
+
+    #[tokio::test]
+    async fn post_search() {
+        let _ = pretty_env_logger::try_init();
+        let data: serde_json::Value =
+            serde_json::from_slice(include_bytes!("../testdata/search_posts.json")).unwrap();
+        let server = Server::run();
+        server.expect(
+            Expectation::matching(request::method_path("GET", "/api/v1/json/search/posts"))
+                .respond_with(json_encoded(data)),
+        );
+
+        let cli =
+            crate::Client::with_baseurl("test", "42069", &format!("{}", server.url("/"))).unwrap();
+        cli.post_search("*", 0).await.unwrap();
     }
 
     #[tokio::test]
