@@ -1,44 +1,57 @@
-use crate::Result;
+use crate::{Pagination, Result};
 use serde::{Deserialize, Serialize};
 
+/// A page of forum topics.
 #[derive(Default, Debug, Clone, PartialEq, Serialize, Deserialize)]
-struct ResponseList {
-    topics: Vec<Topic>,
+pub struct TopicListResponse {
+    pub topics: Vec<Topic>,
+    /// The total number of topics in the forum.
+    pub total: i64,
 }
 
-#[derive(Default, Debug, Clone, PartialEq, Serialize, Deserialize)]
-struct Response {
+#[derive(Deserialize)]
+struct TopicResponse {
     topic: Topic,
 }
 
+/// A forum topic.
 #[derive(Default, Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct Topic {
-    pub author: String,
-    pub last_replied_to_at: Option<String>,
-    pub locked: bool,
-    pub post_count: i64,
+    /// The topic's slug, which identifies it.
     pub slug: String,
-    pub sticky: bool,
+    /// The topic's title.
     pub title: String,
-    pub user_id: i64,
+    /// The number of posts in the topic.
+    pub post_count: i64,
+    /// The number of views the topic has received.
     pub view_count: i64,
+    /// Whether the topic is sticky.
+    pub sticky: bool,
+    /// The time, in UTC, when the last reply was made.
+    pub last_replied_to_at: Option<String>,
+    /// Whether the topic is locked.
+    pub locked: bool,
+    /// The ID of the user who made the topic. `None` if posted anonymously.
+    pub user_id: Option<i64>,
+    /// The name of the user who made the topic.
+    pub author: String,
 }
 
 impl crate::Client {
-    pub async fn topic<T: Into<String>>(&self, forum: T, thread: T) -> Result<Topic> {
-        let resp: Response = self
-            .request(
-                reqwest::Method::GET,
-                &format!(
-                    "api/v1/json/forums/{}/topics/{}",
-                    forum.into(),
-                    thread.into()
-                ),
-            )
-            .send()
-            .await?
-            .error_for_status()?
-            .json()
+    /// Get the topics in a forum: sticky topics first, then the most recently
+    /// replied to.
+    pub async fn topics<T: AsRef<str>>(
+        &self,
+        forum: T,
+        page: Pagination,
+    ) -> Result<TopicListResponse> {
+        self.get(&["forums", forum.as_ref(), "topics"], &page).await
+    }
+
+    /// Get a topic in a forum by its slug.
+    pub async fn topic<T: AsRef<str>>(&self, forum: T, topic: T) -> Result<Topic> {
+        let resp: TopicResponse = self
+            .get(&["forums", forum.as_ref(), "topics", topic.as_ref()], &())
             .await?;
         Ok(resp.topic)
     }
@@ -46,25 +59,35 @@ impl crate::Client {
 
 #[cfg(test)]
 mod tests {
-    use httptest::{Expectation, Server, matchers::*, responders::*};
+    use crate::Pagination;
+    use crate::tests::mock;
+    use httptest::matchers::*;
 
     #[tokio::test]
-    async fn forums() {
-        let _ = pretty_env_logger::try_init();
-        let data: serde_json::Value =
-            serde_json::from_slice(include_bytes!("../testdata/forum_dis_topic_amamods.json"))
-                .unwrap();
-        let server = Server::run();
-        server.expect(
-            Expectation::matching(request::method_path(
+    async fn topic() {
+        let (_server, cli) = mock(
+            request::method_path(
                 "GET",
                 "/api/v1/json/forums/dis/topics/ask-the-mods-anything",
-            ))
-            .respond_with(json_encoded(data)),
+            ),
+            include_bytes!("../testdata/forum_dis_topic_amamods.json"),
         );
-
-        let api_base: &str = &format!("{}", server.url("/"));
-        let cli = crate::Client::new(api_base, "test", "42069").unwrap();
         cli.topic("dis", "ask-the-mods-anything").await.unwrap();
+    }
+
+    #[tokio::test]
+    async fn topics() {
+        let (_server, cli) = mock(
+            all_of![
+                request::method_path("GET", "/api/v1/json/forums/dis/topics"),
+                request::query(url_decoded(contains(("page", "2")))),
+            ],
+            include_bytes!("../testdata/forum_dis_topics.json"),
+        );
+        let resp = cli
+            .topics("dis", Pagination::default().page(2))
+            .await
+            .unwrap();
+        assert_eq!(resp.topics[1].user_id, None);
     }
 }

@@ -22,7 +22,9 @@ impl philomena::FirehoseAdaptor for Adaptor {
     async fn image_created(&self, img: Image) -> Result<()> {
         println!(
             "new image: https://furbooru.org/{} {} {}",
-            img.id, img.name, img.view_url
+            img.id,
+            img.name.unwrap_or_default(),
+            img.view_url.unwrap_or_default()
         );
         Ok(())
     }
@@ -43,18 +45,35 @@ impl philomena::FirehoseAdaptor for Adaptor {
     async fn image_updated(&self, img: Image) -> Result<()> {
         println!(
             "image https://furbooru.org/{} updated: {}",
-            img.id, img.view_url
+            img.id,
+            img.view_url.unwrap_or_default()
+        );
+        Ok(())
+    }
+
+    async fn image_merged(&self, img: Image, duplicate_of: Image) -> Result<()> {
+        println!(
+            "image https://furbooru.org/{} merged into https://furbooru.org/{}",
+            img.id, duplicate_of.id
         );
         Ok(())
     }
 
     async fn comment_created(&self, cmt: Comment) -> Result<()> {
-        println!("new comment on image {}: {}", cmt.image_id, cmt.body);
+        println!(
+            "new comment on image {}: {}",
+            cmt.image_id,
+            cmt.body.unwrap_or_default()
+        );
         Ok(())
     }
 
     async fn comment_updated(&self, cmt: Comment) -> Result<()> {
-        println!("comment on image {} updated: {}", cmt.image_id, cmt.body);
+        println!(
+            "comment on image {} updated: {}",
+            cmt.image_id,
+            cmt.body.unwrap_or_default()
+        );
         Ok(())
     }
 

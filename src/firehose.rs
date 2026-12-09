@@ -1,12 +1,21 @@
-use crate::*;
+use crate::comment::CommentResponse;
+use crate::image::ImageResponse;
+use crate::{Client, Comment, Forum, Image, Post, Result, Topic};
 use async_trait::async_trait;
 use futures_util::{SinkExt, StreamExt};
-use http::{Request, version::Version};
-use serde::{Deserialize, Serialize};
-use tokio_tungstenite::{connect_async, tungstenite::protocol};
+use serde::Deserialize;
+use serde_json::Value;
+use std::time::Duration;
+use tokio_tungstenite::connect_async;
+use tokio_tungstenite::tungstenite::{self, client::IntoClientRequest, http::HeaderValue};
 
-const JOIN_EVENT: &str = r#"[0, 0, "firehose", "phx_join", {}]"#;
-const HEARTBEAT_EVENT: &str = r#"[0, 0, "phoenix", "heartbeat", {}]"#;
+// Phoenix channel messages are `[join_ref, ref, topic, event, payload]`.
+const JOIN_EVENT: &str = r#"["0", "0", "firehose", "phx_join", {}]"#;
+const HEARTBEAT_EVENT: &str = r#"[null, "1", "phoenix", "heartbeat", {}]"#;
+
+/// How often to send heartbeats. Phoenix closes sockets that have not sent one in
+/// 60 seconds.
+const HEARTBEAT_INTERVAL: Duration = Duration::from_secs(30);
 
 /// This trait contains a series of hooks that will be called in response to various
 /// firehose events.
@@ -82,36 +91,262 @@ pub trait FirehoseAdaptor {
     async fn post_created(&self, _frm: Forum, _top: Topic, _pst: Post) -> Result<()> {
         Ok(())
     }
+
+    /// This responds to the `image:batch_tag_update` event, which fires after tags have
+    /// been added to or removed from many images at once.
+    async fn image_batch_tag_updated(
+        &self,
+        _ids: Vec<u64>,
+        _added: Vec<String>,
+        _removed: Vec<String>,
+    ) -> Result<()> {
+        Ok(())
+    }
+
+    /// This responds to the `image:merge` event, which fires after an image has been
+    /// merged into another image as a duplicate. `img` is now hidden and only has the
+    /// fields of a deleted image.
+    async fn image_merged(&self, _img: Image, _duplicate_of: Image) -> Result<()> {
+        Ok(())
+    }
 }
 
-#[derive(Deserialize, Clone, Debug)]
-struct ImageProcessedEvent {
-    image_id: u64,
+/// A firehose event.
+#[derive(Debug, Clone, PartialEq)]
+#[non_exhaustive]
+// Each message is built once per event and consumed right away, so its size does
+// not matter, and boxing the images would only make them harder to use.
+#[allow(clippy::large_enum_variant)]
+pub enum Message {
+    /// `comment:create`: a comment has been created.
+    CommentCreate(Comment),
+    /// `comment:update`: a comment has been updated.
+    CommentUpdate(Comment),
+    /// `image:create`: an image has been created.
+    ImageCreate(Image),
+    /// `image:update`: an image has been updated.
+    ImageUpdate(Image),
+    /// `image:process`: an image has finished processing.
+    ImageProcess { image_id: u64 },
+    /// `image:description_update`: the description of an image has been updated.
+    /// `added` is the new description and `removed` the old one.
+    ImageDescriptionUpdate {
+        image_id: u64,
+        added: String,
+        removed: String,
+    },
+    /// `image:source_update`: sources have been added to or removed from an image.
+    ImageSourceUpdate {
+        image_id: u64,
+        added: Vec<String>,
+        removed: Vec<String>,
+    },
+    /// `image:tag_update`: tags have been added to or removed from an image.
+    ImageTagUpdate {
+        image_id: u64,
+        added: Vec<String>,
+        removed: Vec<String>,
+    },
+    /// `image:batch_tag_update`: tags have been added to or removed from many images
+    /// at once.
+    ImageBatchTagUpdate {
+        image_ids: Vec<u64>,
+        added: Vec<String>,
+        removed: Vec<String>,
+    },
+    /// `image:merge`: `image` has been merged into `duplicate_of` as a duplicate.
+    /// `image` is now hidden and only has the fields of a deleted image.
+    ImageMerge { image: Image, duplicate_of: Image },
+    /// `post:create`: a forum post has been created.
+    PostCreate {
+        forum: Forum,
+        topic: Topic,
+        post: Post,
+    },
 }
 
-#[derive(Deserialize, Clone, Debug)]
-struct ImageTagUpdatedEvent {
-    image_id: u64,
-    added: Vec<String>,
-    removed: Vec<String>,
+impl Message {
+    /// Parse the payload of the firehose event named `event`. Returns `None` for
+    /// events this crate does not know about.
+    fn parse(event: &str, payload: &Value) -> serde_json::Result<Option<Message>> {
+        #[derive(Deserialize)]
+        struct ImageId {
+            image_id: u64,
+        }
+
+        #[derive(Deserialize)]
+        struct Change<T> {
+            image_id: u64,
+            added: T,
+            removed: T,
+        }
+
+        #[derive(Deserialize)]
+        struct BatchChange {
+            image_ids: Vec<u64>,
+            added: Vec<String>,
+            removed: Vec<String>,
+        }
+
+        #[derive(Deserialize)]
+        struct Merge {
+            image: Image,
+            duplicate_of_image: Image,
+        }
+
+        #[derive(Deserialize)]
+        struct ForumPost {
+            forum: Forum,
+            topic: Topic,
+            post: Post,
+        }
+
+        fn de<'a, T: Deserialize<'a>>(payload: &'a Value) -> serde_json::Result<T> {
+            T::deserialize(payload)
+        }
+
+        let msg = match event {
+            "comment:create" => Message::CommentCreate(de::<CommentResponse>(payload)?.comment),
+            "comment:update" => Message::CommentUpdate(de::<CommentResponse>(payload)?.comment),
+            "image:create" => Message::ImageCreate(de::<ImageResponse>(payload)?.image),
+            "image:update" => Message::ImageUpdate(de::<ImageResponse>(payload)?.image),
+            "image:process" => Message::ImageProcess {
+                image_id: de::<ImageId>(payload)?.image_id,
+            },
+            "image:description_update" => {
+                let Change {
+                    image_id,
+                    added,
+                    removed,
+                } = de(payload)?;
+                Message::ImageDescriptionUpdate {
+                    image_id,
+                    added,
+                    removed,
+                }
+            }
+            "image:source_update" => {
+                let Change {
+                    image_id,
+                    added,
+                    removed,
+                } = de(payload)?;
+                Message::ImageSourceUpdate {
+                    image_id,
+                    added,
+                    removed,
+                }
+            }
+            "image:tag_update" => {
+                let Change {
+                    image_id,
+                    added,
+                    removed,
+                } = de(payload)?;
+                Message::ImageTagUpdate {
+                    image_id,
+                    added,
+                    removed,
+                }
+            }
+            "image:batch_tag_update" => {
+                let BatchChange {
+                    image_ids,
+                    added,
+                    removed,
+                } = de(payload)?;
+                Message::ImageBatchTagUpdate {
+                    image_ids,
+                    added,
+                    removed,
+                }
+            }
+            "image:merge" => {
+                let Merge {
+                    image,
+                    duplicate_of_image,
+                } = de(payload)?;
+                Message::ImageMerge {
+                    image,
+                    duplicate_of: duplicate_of_image,
+                }
+            }
+            "post:create" => {
+                let ForumPost { forum, topic, post } = de(payload)?;
+                Message::PostCreate { forum, topic, post }
+            }
+            _ => return Ok(None),
+        };
+        Ok(Some(msg))
+    }
+
+    /// Call the hook of `callback` that responds to this event.
+    async fn dispatch(self, callback: &(impl FirehoseAdaptor + Sync)) -> Result<()> {
+        match self {
+            Message::CommentCreate(cmt) => callback.comment_created(cmt).await,
+            Message::CommentUpdate(cmt) => callback.comment_updated(cmt).await,
+            Message::ImageCreate(img) => callback.image_created(img).await,
+            Message::ImageUpdate(img) => callback.image_updated(img).await,
+            Message::ImageProcess { image_id } => callback.image_processed(image_id).await,
+            Message::ImageDescriptionUpdate {
+                image_id,
+                added,
+                removed,
+            } => {
+                callback
+                    .image_description_updated(image_id, added, removed)
+                    .await
+            }
+            Message::ImageSourceUpdate {
+                image_id,
+                added,
+                removed,
+            } => {
+                callback
+                    .image_source_updated(image_id, added, removed)
+                    .await
+            }
+            Message::ImageTagUpdate {
+                image_id,
+                added,
+                removed,
+            } => callback.image_tag_updated(image_id, added, removed).await,
+            Message::ImageBatchTagUpdate {
+                image_ids,
+                added,
+                removed,
+            } => {
+                callback
+                    .image_batch_tag_updated(image_ids, added, removed)
+                    .await
+            }
+            Message::ImageMerge {
+                image,
+                duplicate_of,
+            } => callback.image_merged(image, duplicate_of).await,
+            Message::PostCreate { forum, topic, post } => {
+                callback.post_created(forum, topic, post).await
+            }
+        }
+    }
 }
 
-#[derive(Deserialize, Clone, Debug)]
-struct ImageDescriptionUpdateEvent {
-    image_id: u64,
-    added: String,
-    removed: String,
-}
+/// Aborts a task when dropped, so the heartbeat stops along with the firehose.
+struct AbortOnDrop(tokio::task::JoinHandle<()>);
 
-#[derive(Deserialize, Clone, Debug)]
-struct ImageSourceUpdateEvent {
-    image_id: u64,
-    added: Vec<String>,
-    removed: Vec<String>,
+impl Drop for AbortOnDrop {
+    fn drop(&mut self) {
+        self.0.abort();
+    }
 }
 
 impl Client {
-    /// On every new site event, call methods on the callback. Explode if the callback explodes.
+    /// Subscribe to the site's firehose and call the hook of `callback` that responds
+    /// to each event as it arrives.
+    ///
+    /// Returns `Ok(())` when the server closes the connection, and an error if the
+    /// connection fails, the server refuses or closes the firehose channel, or a hook
+    /// returns an error. Call it again to reconnect.
     ///
     /// Here is an example Adaptor implementation:
     ///
@@ -123,219 +358,329 @@ impl Client {
     /// #[async_trait]
     /// impl philomena::FirehoseAdaptor for Adaptor {
     ///   async fn image_created(&self, img: Image) -> Result<()> {
-    ///     println!("new image: {} {} {}", img.id, img.name, img.view_url);
+    ///     println!("new image: {} {:?}", img.id, img.view_url);
     ///     Ok(())
     ///   }
     ///
     ///   async fn comment_created(&self, cmt: Comment) -> Result<()> {
-    ///     println!("new comment on image {}: {}", cmt.image_id, cmt.body);
+    ///     println!("new comment on image {}: {:?}", cmt.image_id, cmt.body);
     ///     Ok(())
     ///   }
     /// }
     /// ```
-    pub async fn firehose(&self, callback: impl FirehoseAdaptor + std::marker::Sync) -> Result<()> {
-        let path = format!("{}socket/websocket?vsn=2.0.0", self.api_base);
-        let mut u = url::Url::parse(&path)?;
-        u.set_scheme("wss").unwrap();
-        log::debug!("{}", u);
+    pub async fn firehose(&self, callback: impl FirehoseAdaptor + Sync) -> Result<()> {
+        let origin = url::Url::parse(&self.api_base)?
+            .origin()
+            .ascii_serialization();
+        let mut url = self.url(&["socket", "websocket"])?;
+        let scheme = match url.scheme() {
+            "https" => "wss",
+            "http" => "ws",
+            other => anyhow::bail!("unsupported URL scheme {other}"),
+        };
+        url.set_scheme(scheme)
+            .map_err(|()| anyhow::anyhow!("cannot change the scheme of {url} to {scheme}"))?;
+        url.set_query(Some("vsn=2.0.0"));
+        log::debug!("connecting to {url}");
 
-        let mut req = Request::builder()
-            .uri(u.to_string())
-            .header("Origin", self.api_base.clone())
-            .body(())?;
+        let mut req = url.as_str().into_client_request()?;
+        let headers = req.headers_mut();
+        headers.insert("Origin", HeaderValue::from_str(&origin)?);
+        headers.insert("User-Agent", HeaderValue::from_str(&self.user_agent)?);
 
-        *req.version_mut() = Version::HTTP_11;
-
-        let (mut ws_stream, _) = connect_async(req).await?;
+        let (ws_stream, _) = connect_async(req).await?;
         log::debug!("connected");
 
-        let msg = protocol::Message::text(JOIN_EVENT);
-        ws_stream.send(msg).await?;
-        log::debug!("sent join event {}", JOIN_EVENT);
+        let (mut sink, mut source) = ws_stream.split();
+        sink.send(tungstenite::Message::text(JOIN_EVENT)).await?;
+        log::debug!("sent join event {JOIN_EVENT}");
 
-        let (sink, mut source) = ws_stream.split();
-
-        tokio::spawn(async {
-            let sink = move || sink;
-            let mut sink = sink();
-            let thirty_seconds = std::time::Duration::new(30, 0);
+        let _heartbeat = AbortOnDrop(tokio::spawn(async move {
+            let mut interval = tokio::time::interval(HEARTBEAT_INTERVAL);
             loop {
-                log::debug!("sent heartbeat event {}", HEARTBEAT_EVENT);
-                if let Err(why) = sink.send(protocol::Message::text(HEARTBEAT_EVENT)).await {
-                    log::error!("error sending heartbeat: {:?}", why);
+                interval.tick().await;
+                log::debug!("sending heartbeat event {HEARTBEAT_EVENT}");
+                if let Err(why) = sink.send(tungstenite::Message::text(HEARTBEAT_EVENT)).await {
+                    log::error!("error sending heartbeat: {why:?}");
                     return;
                 }
-                tokio::time::sleep(thirty_seconds).await;
             }
-        });
+        }));
 
         while let Some(msg) = source.next().await {
-            let msg = msg?;
-            log::debug!("got message: {:?}", msg);
-            if !msg.is_text() {
+            let tungstenite::Message::Text(text) = msg? else {
                 continue;
-            }
-
-            let val: serde_json::Value = serde_json::from_str(&msg.into_text()?)?;
-            if !val.is_array() {
-                log::debug!("value is not array");
-                continue;
-            }
-
-            let val = val.as_array().unwrap();
-            if val.len() != 5 {
-                log::debug!("value doesn't have right length");
-                continue;
-            }
-
-            if !val[2].is_string() && !val[3].is_string() {
-                log::debug!("val[2] and val[3] aren't strings");
-                continue;
-            }
-
-            let kind = val[2].as_str().unwrap();
-            let event = val[3].as_str().unwrap();
-            let obj = val[4].clone();
-            log::debug!("{} {}", kind, event);
-
-            match kind {
-                "firehose" => {
-                    match event {
-                        "phx_reply" => {}
-                        "comment:create" => {
-                            match serde_json::from_value::<comment::Response>(obj) {
-                                Ok(cmt) => callback.comment_created(cmt.comment).await?,
-                                Err(why) => log::error!(
-                                    "bad json: {} {}: {:?} {}",
-                                    kind,
-                                    event,
-                                    why,
-                                    val[4]
-                                ),
-                            };
-                        }
-                        "comment:update" => {
-                            match serde_json::from_value::<comment::Response>(obj) {
-                                Ok(cmt) => callback.comment_updated(cmt.comment).await?,
-                                Err(why) => log::error!(
-                                    "bad json: {} {}: {:?} {}",
-                                    kind,
-                                    event,
-                                    why,
-                                    val[4]
-                                ),
-                            };
-                        }
-                        "image:create" => match serde_json::from_value::<image::Response>(obj) {
-                            Ok(img) => callback.image_created(img.image).await?,
-                            Err(why) => {
-                                log::error!("bad json: {} {}: {:?} {}", kind, event, why, val[4])
-                            }
-                        },
-                        "image:description_update" => {
-                            match serde_json::from_value::<ImageDescriptionUpdateEvent>(obj) {
-                                Ok(idue) => {
-                                    callback
-                                        .image_description_updated(
-                                            idue.image_id,
-                                            idue.added,
-                                            idue.removed,
-                                        )
-                                        .await?
-                                }
-                                Err(why) => log::error!(
-                                    "bad json: {} {}: {:?} {}",
-                                    kind,
-                                    event,
-                                    why,
-                                    val[4]
-                                ),
-                            }
-                        }
-                        "image:process" => match serde_json::from_value::<ImageProcessedEvent>(obj)
-                        {
-                            Ok(ipe) => callback.image_processed(ipe.image_id).await?,
-                            Err(why) => {
-                                log::error!("bad json: {} {}: {:?} {}", kind, event, why, val[4])
-                            }
-                        },
-                        "image:source_update" => {
-                            match serde_json::from_value::<ImageSourceUpdateEvent>(obj) {
-                                Ok(isue) => {
-                                    callback
-                                        .image_source_updated(
-                                            isue.image_id,
-                                            isue.added,
-                                            isue.removed,
-                                        )
-                                        .await?
-                                }
-                                Err(why) => log::error!(
-                                    "bad json: {} {}: {:?} {}",
-                                    kind,
-                                    event,
-                                    why,
-                                    val[4]
-                                ),
-                            }
-                        }
-
-                        "image:tag_update" => {
-                            match serde_json::from_value::<ImageTagUpdatedEvent>(obj) {
-                                Ok(itue) => {
-                                    callback
-                                        .image_tag_updated(itue.image_id, itue.added, itue.removed)
-                                        .await?
-                                }
-                                Err(why) => log::error!(
-                                    "bad json: {} {}: {:?} {}",
-                                    kind,
-                                    event,
-                                    why,
-                                    val[4]
-                                ),
-                            }
-                        }
-                        "image:update" => match serde_json::from_value::<image::Response>(obj) {
-                            Ok(img) => callback.image_updated(img.image).await?,
-                            Err(why) => {
-                                log::error!("bad json: {} {}: {:?} {}", kind, event, why, val[4])
-                            }
-                        },
-                        "post:create" => match serde_json::from_value::<ForumPost>(obj) {
-                            Ok(ptf) => {
-                                callback
-                                    .post_created(ptf.forum, ptf.topic, ptf.post)
-                                    .await?
-                            }
-                            Err(why) => {
-                                log::error!("bad json: {} {}: {:?} {}", kind, event, why, val[4])
-                            }
-                        },
-                        _ => {
-                            log::info!("unknown event {}: {}", event, serde_json::to_string(&obj)?);
-                        }
-                    };
-                }
-                _ => continue,
             };
+            log::debug!("got message: {text}");
+
+            let Ok((_join_ref, _ref, topic, event, payload)) =
+                serde_json::from_str::<(Value, Value, String, String, Value)>(&text)
+            else {
+                log::debug!("ignoring malformed message: {text}");
+                continue;
+            };
+
+            if topic != "firehose" {
+                continue;
+            }
+
+            match event.as_str() {
+                // The join is the only message sent on the firehose topic, so this is
+                // its reply.
+                "phx_reply" => {
+                    if payload["status"] != "ok" {
+                        anyhow::bail!("joining the firehose failed: {payload}");
+                    }
+                }
+                "phx_error" | "phx_close" => {
+                    anyhow::bail!("the firehose channel closed with {event}: {payload}")
+                }
+                _ => match Message::parse(&event, &payload) {
+                    Ok(Some(msg)) => msg.dispatch(&callback).await?,
+                    Ok(None) => log::info!("unknown event {event}: {payload}"),
+                    Err(why) => log::error!("bad json: {event}: {why:?} {payload}"),
+                },
+            }
         }
 
         Ok(())
     }
 }
 
-#[derive(Serialize, Deserialize, Clone, Debug)]
-struct ForumPost {
-    forum: Forum,
-    topic: Topic,
-    post: Post,
-}
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use futures_util::{SinkExt, StreamExt};
+    use serde_json::json;
+    use std::sync::{Arc, Mutex};
+    use tokio::net::TcpListener;
+    use tokio_tungstenite::tungstenite::handshake::server::{Request, Response};
 
-/// A firehose message.
-#[derive(Debug)]
-pub enum Message {
-    CommentCreate(crate::Comment),
-    ImageCreate(crate::Image),
-    ImageUpdate(crate::Image),
+    /// Records the hooks that were called.
+    #[derive(Clone, Default)]
+    struct Recorder(Arc<Mutex<Vec<String>>>);
+
+    impl Recorder {
+        fn push(&self, call: String) -> Result<()> {
+            self.0.lock().unwrap().push(call);
+            Ok(())
+        }
+    }
+
+    #[async_trait]
+    impl FirehoseAdaptor for Recorder {
+        async fn image_created(&self, img: Image) -> Result<()> {
+            self.push(format!("image_created {}", img.id))
+        }
+
+        async fn image_description_updated(
+            &self,
+            image_id: u64,
+            added: String,
+            removed: String,
+        ) -> Result<()> {
+            self.push(format!(
+                "image_description_updated {image_id} {added:?} {removed:?}"
+            ))
+        }
+
+        async fn image_processed(&self, id: u64) -> Result<()> {
+            self.push(format!("image_processed {id}"))
+        }
+
+        async fn image_source_updated(
+            &self,
+            id: u64,
+            added: Vec<String>,
+            removed: Vec<String>,
+        ) -> Result<()> {
+            self.push(format!("image_source_updated {id} {added:?} {removed:?}"))
+        }
+
+        async fn image_tag_updated(
+            &self,
+            id: u64,
+            added: Vec<String>,
+            removed: Vec<String>,
+        ) -> Result<()> {
+            self.push(format!("image_tag_updated {id} {added:?} {removed:?}"))
+        }
+
+        async fn image_updated(&self, img: Image) -> Result<()> {
+            self.push(format!("image_updated {}", img.id))
+        }
+
+        async fn comment_created(&self, cmt: Comment) -> Result<()> {
+            self.push(format!("comment_created {}", cmt.id))
+        }
+
+        async fn comment_updated(&self, cmt: Comment) -> Result<()> {
+            self.push(format!("comment_updated {}", cmt.id))
+        }
+
+        async fn post_created(&self, frm: Forum, top: Topic, pst: Post) -> Result<()> {
+            self.push(format!(
+                "post_created {} {} {}",
+                frm.short_name, top.slug, pst.id
+            ))
+        }
+
+        async fn image_batch_tag_updated(
+            &self,
+            ids: Vec<u64>,
+            added: Vec<String>,
+            removed: Vec<String>,
+        ) -> Result<()> {
+            self.push(format!(
+                "image_batch_tag_updated {ids:?} {added:?} {removed:?}"
+            ))
+        }
+
+        async fn image_merged(&self, img: Image, duplicate_of: Image) -> Result<()> {
+            self.push(format!(
+                "image_merged {} {} {:?}",
+                img.id, duplicate_of.id, img.duplicate_of
+            ))
+        }
+    }
+
+    fn fixture(bytes: &[u8]) -> Value {
+        serde_json::from_slice(bytes).unwrap()
+    }
+
+    /// Run a fake Phoenix server that answers the join with `join_status`, sends
+    /// `events` on the firehose topic and closes the connection. Returns its base URL.
+    async fn serve(join_status: &'static str, events: Vec<(&'static str, Value)>) -> String {
+        let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let addr = listener.local_addr().unwrap();
+
+        tokio::spawn(async move {
+            let (stream, _) = listener.accept().await.unwrap();
+            let check = |req: &Request, resp: Response| {
+                assert_eq!(req.uri().path(), "/socket/websocket");
+                assert_eq!(req.uri().query(), Some("vsn=2.0.0"));
+                assert_eq!(req.headers()["Origin"], format!("http://{addr}").as_str());
+                assert!(
+                    req.headers()["User-Agent"]
+                        .to_str()
+                        .unwrap()
+                        .starts_with("test library/philomena/")
+                );
+                Ok(resp)
+            };
+            let mut ws = tokio_tungstenite::accept_hdr_async(stream, check)
+                .await
+                .unwrap();
+
+            loop {
+                let msg = ws.next().await.unwrap().unwrap();
+                let msg: Value = serde_json::from_str(msg.to_text().unwrap()).unwrap();
+                if msg[2] == "firehose" && msg[3] == "phx_join" {
+                    break;
+                }
+            }
+
+            let reply =
+                json!(["0", "0", "firehose", "phx_reply", {"status": join_status, "response": {}}]);
+            ws.send(tungstenite::Message::text(reply.to_string()))
+                .await
+                .unwrap();
+            for (event, payload) in events {
+                let msg = json!([null, null, "firehose", event, payload]);
+                ws.send(tungstenite::Message::text(msg.to_string()))
+                    .await
+                    .unwrap();
+            }
+            ws.send(tungstenite::Message::text("not json"))
+                .await
+                .unwrap();
+            ws.close(None).await.unwrap();
+            while ws.next().await.is_some() {}
+        });
+
+        format!("http://{addr}/")
+    }
+
+    #[tokio::test]
+    async fn firehose() {
+        let _ = pretty_env_logger::try_init();
+
+        let image = fixture(include_bytes!("../testdata/image_2336.json"));
+        let comment = fixture(include_bytes!("../testdata/comment_1.json"));
+        let deleted = json!({
+            "id": 12,
+            "created_at": "2020-04-24T23:10:58Z",
+            "updated_at": "2020-04-24T23:10:58Z",
+            "first_seen_at": "2020-04-24T23:10:58Z",
+            "duplicate_of": 2366,
+            "deletion_reason": null,
+            "hidden_from_users": true,
+        });
+        let post = json!({
+            "forum": fixture(include_bytes!("../testdata/forum_dis.json"))["forum"],
+            "topic": fixture(include_bytes!("../testdata/forum_dis_topic_amamods.json"))["topic"],
+            "post": fixture(include_bytes!("../testdata/post_1002.json"))["post"],
+        });
+        let tags = json!({"image_id": 2366, "added": ["orca"], "removed": ["dolphin"]});
+
+        let base = serve(
+            "ok",
+            vec![
+                ("comment:create", comment.clone()),
+                ("comment:update", comment),
+                ("image:create", image.clone()),
+                ("image:update", image.clone()),
+                ("image:process", json!({"image_id": 2366})),
+                (
+                    "image:description_update",
+                    json!({"image_id": 2366, "added": "new", "removed": "old"}),
+                ),
+                ("image:source_update", tags.clone()),
+                ("image:tag_update", tags),
+                (
+                    "image:batch_tag_update",
+                    json!({"image_ids": [1, 2], "added": ["orca"], "removed": []}),
+                ),
+                (
+                    "image:merge",
+                    json!({"image": deleted, "duplicate_of_image": image["image"]}),
+                ),
+                ("post:create", post),
+                ("image:unknown", json!({})),
+                ("image:process", json!({"image_id": "not a number"})),
+            ],
+        )
+        .await;
+
+        let recorder = Recorder::default();
+        let cli = Client::new(base.as_str(), "test", "").unwrap();
+        cli.firehose(recorder.clone()).await.unwrap();
+
+        assert_eq!(
+            *recorder.0.lock().unwrap(),
+            [
+                "comment_created 1",
+                "comment_updated 1",
+                "image_created 2366",
+                "image_updated 2366",
+                "image_processed 2366",
+                r#"image_description_updated 2366 "new" "old""#,
+                r#"image_source_updated 2366 ["orca"] ["dolphin"]"#,
+                r#"image_tag_updated 2366 ["orca"] ["dolphin"]"#,
+                r#"image_batch_tag_updated [1, 2] ["orca"] []"#,
+                "image_merged 12 2366 Some(2366)",
+                "post_created dis ask-the-mods-anything 1002",
+            ]
+        );
+    }
+
+    #[tokio::test]
+    async fn firehose_join_refused() {
+        let _ = pretty_env_logger::try_init();
+
+        let base = serve("error", vec![]).await;
+        let cli = Client::new(base.as_str(), "test", "").unwrap();
+        let err = cli.firehose(Recorder::default()).await.unwrap_err();
+        assert!(err.to_string().contains("joining the firehose failed"));
+    }
 }

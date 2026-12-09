@@ -1,0 +1,23 @@
+{
+  "galleries": [
+    {
+      "id": 3,
+      "title": "Orcas",
+      "thumbnail_id": 2366,
+      "spoiler_warning": "",
+      "description": "",
+      "creator": null,
+      "creator_id": null
+    },
+    {
+      "id": 7,
+      "title": "Cetaceans",
+      "thumbnail_id": 12,
+      "spoiler_warning": "",
+      "description": "Whales and dolphins",
+      "creator": "Alicia",
+      "creator_id": 237
+    }
+  ],
+  "total": 2
+}

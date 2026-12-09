@@ -1,89 +1,68 @@
-use crate::Result;
+use crate::{Pagination, Result};
 use serde::{Deserialize, Serialize};
 
+/// A page of forums.
 #[derive(Default, Debug, Clone, PartialEq, Serialize, Deserialize)]
-pub(crate) struct ResponseList {
+pub struct ForumListResponse {
     pub forums: Vec<Forum>,
+    /// The total number of forums.
     pub total: i64,
 }
 
-#[derive(Default, Debug, Clone, PartialEq, Serialize, Deserialize)]
-pub(crate) struct Response {
-    pub forum: Forum,
+#[derive(Deserialize)]
+struct ForumResponse {
+    forum: Forum,
 }
 
 /// A discussion forum.
 #[derive(Default, Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct Forum {
-    pub description: String,
+    /// The forum's name.
     pub name: String,
-    pub post_count: i64,
+    /// The forum's short name, which identifies it.
     pub short_name: String,
+    /// The forum's description.
+    pub description: String,
+    /// The number of topics in the forum.
     pub topic_count: i64,
+    /// The number of posts in the forum.
+    pub post_count: i64,
 }
 
 impl crate::Client {
-    /// Get the list of forums.
-    pub async fn forums(&self) -> Result<Vec<Forum>> {
-        let resp: ResponseList = self
-            .request(reqwest::Method::GET, "api/v1/json/forums")
-            .send()
-            .await?
-            .error_for_status()?
-            .json()
-            .await?;
-        Ok(resp.forums)
+    /// Get the publicly accessible forums, sorted by name.
+    pub async fn forums(&self, page: Pagination) -> Result<ForumListResponse> {
+        self.get(&["forums"], &page).await
     }
 
-    /// Get details about an individual forum by ID.
-    pub async fn forum<T: Into<String>>(&self, id: T) -> Result<Forum> {
-        let resp: Response = self
-            .request(
-                reqwest::Method::GET,
-                &format!("api/v1/json/forums/{}", id.into()),
-            )
-            .send()
-            .await?
-            .error_for_status()?
-            .json()
-            .await?;
+    /// Get a forum by its short name.
+    pub async fn forum<T: AsRef<str>>(&self, short_name: T) -> Result<Forum> {
+        let resp: ForumResponse = self.get(&["forums", short_name.as_ref()], &()).await?;
         Ok(resp.forum)
     }
 }
 
 #[cfg(test)]
 mod tests {
-    use httptest::{Expectation, Server, matchers::*, responders::*};
+    use crate::Pagination;
+    use crate::tests::mock;
+    use httptest::matchers::*;
 
     #[tokio::test]
     async fn forums() {
-        let _ = pretty_env_logger::try_init();
-        let data: serde_json::Value =
-            serde_json::from_slice(include_bytes!("../testdata/forums.json")).unwrap();
-        let server = Server::run();
-        server.expect(
-            Expectation::matching(request::method_path("GET", "/api/v1/json/forums"))
-                .respond_with(json_encoded(data)),
+        let (_server, cli) = mock(
+            request::method_path("GET", "/api/v1/json/forums"),
+            include_bytes!("../testdata/forums.json"),
         );
-
-        let api_base: &str = &format!("{}", server.url("/"));
-        let cli = crate::Client::new(api_base, "test", "42069").unwrap();
-        cli.forums().await.unwrap();
+        cli.forums(Pagination::default()).await.unwrap();
     }
 
     #[tokio::test]
     async fn forum() {
-        let _ = pretty_env_logger::try_init();
-        let data: serde_json::Value =
-            serde_json::from_slice(include_bytes!("../testdata/forum_dis.json")).unwrap();
-        let server = Server::run();
-        server.expect(
-            Expectation::matching(request::method_path("GET", "/api/v1/json/forums/dis"))
-                .respond_with(json_encoded(data)),
+        let (_server, cli) = mock(
+            request::method_path("GET", "/api/v1/json/forums/dis"),
+            include_bytes!("../testdata/forum_dis.json"),
         );
-
-        let api_base: &str = &format!("{}", server.url("/"));
-        let cli = crate::Client::new(api_base, "test", "42069").unwrap();
         cli.forum("dis").await.unwrap();
     }
 }

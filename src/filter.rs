@@ -1,121 +1,120 @@
-use crate::Result;
+use crate::{Pagination, Result};
 use serde::{Deserialize, Serialize};
 
-#[derive(Default, Debug, Clone, PartialEq, Serialize, Deserialize)]
-pub(crate) struct Response {
-    pub filter: Filter,
+#[derive(Deserialize)]
+struct FilterResponse {
+    filter: Filter,
 }
 
+/// A page of filters.
 #[derive(Default, Debug, Clone, PartialEq, Serialize, Deserialize)]
-pub(crate) struct ResponseList {
+pub struct FilterListResponse {
     pub filters: Vec<Filter>,
+    /// The total number of filters.
+    pub total: i64,
 }
 
 /// An image filter.
 #[derive(Default, Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct Filter {
-    pub description: String,
-    pub hidden_complex: Option<String>,
-    pub hidden_tag_ids: Vec<i64>,
+    /// The ID of the filter.
     pub id: i64,
+    /// The name of the filter.
     pub name: String,
+    /// The description of the filter.
+    pub description: String,
+    /// Whether the filter is public. Public filters are usable by anyone.
     pub public: bool,
-    pub spoilered_complex: ::serde_json::Value,
-    pub spoilered_tag_ids: Vec<i64>,
+    /// Whether the filter is a system filter. System filters are usable by
+    /// anyone and don't belong to a user.
     pub system: bool,
+    /// The number of users employing the filter.
     pub user_count: i64,
-    pub user_id: ::serde_json::Value,
+    /// The ID of the user the filter belongs to. `None` for system filters.
+    pub user_id: Option<i64>,
+    /// The IDs of the tags the filter hides.
+    pub hidden_tag_ids: Vec<i64>,
+    /// The IDs of the tags the filter spoilers.
+    pub spoilered_tag_ids: Vec<i64>,
+    /// The complex hidden filter.
+    pub hidden_complex: Option<String>,
+    /// The complex spoilered filter.
+    pub spoilered_complex: Option<String>,
 }
 
 impl crate::Client {
-    /// Fetch a filter by its ID.
+    /// Get a filter by ID. Only public filters, system filters and the
+    /// authenticated user's own filters are visible.
     pub async fn filter(&self, id: u64) -> Result<Filter> {
-        let resp: Response = self
-            .request(reqwest::Method::GET, &format!("api/v1/json/filters/{}", id))
-            .send()
-            .await?
-            .error_for_status()?
-            .json()
-            .await?;
+        let resp: FilterResponse = self.get(&["filters", &id.to_string()], &()).await?;
         Ok(resp.filter)
     }
 
-    /// Fetch the list of system filters.
-    pub async fn system_filters(&self) -> Result<Vec<Filter>> {
-        let resp: ResponseList = self
-            .request(reqwest::Method::GET, "api/v1/json/filters/system")
-            .send()
-            .await?
-            .error_for_status()?
-            .json()
-            .await?;
-
-        Ok(resp.filters)
+    /// Get the site-provided system filters.
+    pub async fn system_filters(&self, page: Pagination) -> Result<FilterListResponse> {
+        self.get(&["filters", "system"], &page).await
     }
 
-    /// Fetch the list of user-level filters.
-    pub async fn user_filters(&self, page: u64) -> Result<Vec<Filter>> {
-        let mut req = self.request(reqwest::Method::GET, "api/v1/json/filters/user");
+    /// Get the authenticated user's filters. Requires an API key.
+    pub async fn user_filters(&self, page: Pagination) -> Result<FilterListResponse> {
+        self.get(&["filters", "user"], &page).await
+    }
 
-        if page != 0 {
-            req = req.query(&[("page", format!("{}", page))])
-        }
-
-        let resp: ResponseList = req.send().await?.error_for_status()?.json().await?;
-
-        Ok(resp.filters)
+    /// Search the filters visible to the user: public filters, system filters
+    /// and the authenticated user's own filters. Results are sorted by name.
+    pub async fn filter_search<T: AsRef<str>>(
+        &self,
+        q: T,
+        page: Pagination,
+    ) -> Result<FilterListResponse> {
+        self.search(&["search", "filters"], q.as_ref(), page).await
     }
 }
 
 #[cfg(test)]
 mod tests {
-    use httptest::{Expectation, Server, matchers::*, responders::*};
+    use crate::Pagination;
+    use crate::tests::mock;
+    use httptest::matchers::*;
 
     #[tokio::test]
     async fn filter() {
-        let _ = pretty_env_logger::try_init();
-        let data: serde_json::Value =
-            serde_json::from_slice(include_bytes!("../testdata/filter_1.json")).unwrap();
-        let server = Server::run();
-        server.expect(
-            Expectation::matching(request::method_path("GET", "/api/v1/json/filters/1"))
-                .respond_with(json_encoded(data)),
+        let (_server, cli) = mock(
+            request::method_path("GET", "/api/v1/json/filters/1"),
+            include_bytes!("../testdata/filter_1.json"),
         );
-
-        let api_base: &str = &format!("{}", server.url("/"));
-        let cli = crate::Client::new(api_base, "test", "42069").unwrap();
         cli.filter(1).await.unwrap();
     }
 
     #[tokio::test]
     async fn system_filters() {
-        let _ = pretty_env_logger::try_init();
-        let data: serde_json::Value =
-            serde_json::from_slice(include_bytes!("../testdata/filters_system.json")).unwrap();
-        let server = Server::run();
-        server.expect(
-            Expectation::matching(request::method_path("GET", "/api/v1/json/filters/system"))
-                .respond_with(json_encoded(data)),
+        let (_server, cli) = mock(
+            request::method_path("GET", "/api/v1/json/filters/system"),
+            include_bytes!("../testdata/filters_system.json"),
         );
-
-        let api_base: &str = &format!("{}", server.url("/"));
-        let cli = crate::Client::new(api_base, "test", "42069").unwrap();
-        cli.system_filters().await.unwrap();
+        cli.system_filters(Pagination::default()).await.unwrap();
     }
 
     #[tokio::test]
     async fn user_filters() {
-        let _ = pretty_env_logger::try_init();
-        let data: serde_json::Value =
-            serde_json::from_slice(include_bytes!("../testdata/filters_system.json")).unwrap();
-        let server = Server::run();
-        server.expect(
-            Expectation::matching(request::method_path("GET", "/api/v1/json/filters/user"))
-                .respond_with(json_encoded(data)),
+        let (_server, cli) = mock(
+            request::method_path("GET", "/api/v1/json/filters/user"),
+            include_bytes!("../testdata/filters_system.json"),
         );
+        cli.user_filters(Pagination::default()).await.unwrap();
+    }
 
-        let api_base: &str = &format!("{}", server.url("/"));
-        let cli = crate::Client::new(api_base, "test", "42069").unwrap();
-        cli.user_filters(0).await.unwrap();
+    #[tokio::test]
+    async fn filter_search() {
+        let (_server, cli) = mock(
+            all_of![
+                request::method_path("GET", "/api/v1/json/search/filters"),
+                request::query(url_decoded(contains(("q", "name:default")))),
+            ],
+            include_bytes!("../testdata/filters_system.json"),
+        );
+        cli.filter_search("name:default", Pagination::default())
+            .await
+            .unwrap();
     }
 }

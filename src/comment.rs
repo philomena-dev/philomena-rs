@@ -1,99 +1,89 @@
-use crate::Result;
+use crate::{Pagination, Result};
 use serde::{Deserialize, Serialize};
 
-#[derive(Default, Debug, Clone, PartialEq, Serialize, Deserialize)]
-pub(crate) struct Response {
+#[derive(Deserialize)]
+pub(crate) struct CommentResponse {
     pub comment: Comment,
 }
 
+/// A page of comments.
 #[derive(Default, Debug, Clone, PartialEq, Serialize, Deserialize)]
-pub(crate) struct ResponseList {
+pub struct CommentSearchResponse {
     pub comments: Vec<Comment>,
+    /// The total number of comments matching the query.
+    pub total: i64,
 }
 
-/// A comment on an image.
+/// A comment on an image. If the comment or its image has been deleted, the
+/// content fields are `None`.
 #[derive(Default, Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct Comment {
-    pub author: String,
-    pub avatar: String,
-    pub body: String,
-    pub created_at: String,
-    pub edit_reason: ::serde_json::Value,
-    pub edited_at: ::serde_json::Value,
+    /// The comment's ID.
     pub id: i64,
+    /// The ID of the image the comment belongs to.
     pub image_id: i64,
-    pub updated_at: String,
+    /// The ID of the user the comment belongs to. `None` if posted anonymously.
     pub user_id: Option<i64>,
+    /// The comment's author.
+    pub author: Option<String>,
+    /// The URL of the author's avatar. May be a link to the CDN path, or a
+    /// `data:` URI.
+    pub avatar: Option<String>,
+    /// The comment text.
+    pub body: Option<String>,
+    /// The creation time, in UTC, of the comment.
+    pub created_at: Option<String>,
+    /// The time, in UTC, the comment was last updated at.
+    pub updated_at: Option<String>,
+    /// The time, in UTC, the comment was last edited at, if it was edited.
+    pub edited_at: Option<String>,
+    /// The edit reason for the comment, if one was provided.
+    pub edit_reason: Option<String>,
 }
 
 impl crate::Client {
-    /// Fetch an individual comment by ID.
+    /// Get a comment by ID.
     pub async fn comment(&self, id: u64) -> Result<Comment> {
-        let resp: Response = self
-            .request(
-                reqwest::Method::GET,
-                &format!("api/v1/json/comments/{}", id),
-            )
-            .send()
-            .await?
-            .error_for_status()?
-            .json()
-            .await?;
+        let resp: CommentResponse = self.get(&["comments", &id.to_string()], &()).await?;
         Ok(resp.comment)
     }
 
-    /// Search for comments.
-    pub async fn comment_search<T: Into<String>>(
+    /// Search for comments. Results are sorted by creation time, newest first.
+    pub async fn comment_search<T: AsRef<str>>(
         &self,
-        query: T,
-        page: u64,
-    ) -> Result<Vec<Comment>> {
-        let mut req = self
-            .request(reqwest::Method::GET, "api/v1/json/search/comments")
-            .query(&[("q", query.into())]);
-
-        if page != 0 {
-            req = req.query(&[("page", format!("{}", page))])
-        }
-
-        let resp: ResponseList = req.send().await?.error_for_status()?.json().await?;
-        Ok(resp.comments)
+        q: T,
+        page: Pagination,
+    ) -> Result<CommentSearchResponse> {
+        self.search(&["search", "comments"], q.as_ref(), page).await
     }
 }
 
 #[cfg(test)]
 mod tests {
-    use httptest::{Expectation, Server, matchers::*, responders::*};
+    use crate::Pagination;
+    use crate::tests::mock;
+    use httptest::matchers::*;
 
     #[tokio::test]
     async fn comment() {
-        let _ = pretty_env_logger::try_init();
-        let data: serde_json::Value =
-            serde_json::from_slice(include_bytes!("../testdata/comment_1.json")).unwrap();
-        let server = Server::run();
-        server.expect(
-            Expectation::matching(request::method_path("GET", "/api/v1/json/comments/1"))
-                .respond_with(json_encoded(data)),
+        let (_server, cli) = mock(
+            request::method_path("GET", "/api/v1/json/comments/1"),
+            include_bytes!("../testdata/comment_1.json"),
         );
-
-        let api_base: &str = &format!("{}", server.url("/"));
-        let cli = crate::Client::new(api_base, "test", "42069").unwrap();
         cli.comment(1).await.unwrap();
     }
 
     #[tokio::test]
     async fn comment_search() {
-        let _ = pretty_env_logger::try_init();
-        let data: serde_json::Value =
-            serde_json::from_slice(include_bytes!("../testdata/search_comments.json")).unwrap();
-        let server = Server::run();
-        server.expect(
-            Expectation::matching(request::method_path("GET", "/api/v1/json/search/comments"))
-                .respond_with(json_encoded(data)),
+        let (_server, cli) = mock(
+            all_of![
+                request::method_path("GET", "/api/v1/json/search/comments"),
+                request::query(url_decoded(contains(("q", "*")))),
+            ],
+            include_bytes!("../testdata/search_comments.json"),
         );
-
-        let api_base: &str = &format!("{}", server.url("/"));
-        let cli = crate::Client::new(api_base, "test", "42069").unwrap();
-        cli.comment_search("*", 0).await.unwrap();
+        cli.comment_search("*", Pagination::default())
+            .await
+            .unwrap();
     }
 }

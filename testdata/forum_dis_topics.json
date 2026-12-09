@@ -1,0 +1,27 @@
+{
+  "topics": [
+    {
+      "slug": "ask-the-mods-anything",
+      "title": "Ask the mods anything.",
+      "post_count": 24,
+      "view_count": 0,
+      "sticky": true,
+      "last_replied_to_at": "2020-05-16T10:45:43Z",
+      "locked": false,
+      "user_id": 3,
+      "author": "Fleetfoot"
+    },
+    {
+      "slug": "introductions",
+      "title": "Introductions",
+      "post_count": 3,
+      "view_count": 0,
+      "sticky": false,
+      "last_replied_to_at": "2020-05-14T08:12:01Z",
+      "locked": false,
+      "user_id": null,
+      "author": "Background Pony #1A2B"
+    }
+  ],
+  "total": 2
+}
