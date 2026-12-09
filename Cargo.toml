@@ -1,6 +1,6 @@
 [package]
 name = "philomena"
-version = "0.5.2"
+version = "1.0.0"
 authors = ["Christine Dodrill <me@christine.website>", "Nighty <luna@nighty.cloud>"]
 edition = "2024"
 license-file = "LICENSE"
